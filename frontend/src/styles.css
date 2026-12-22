@@ -19,7 +19,6 @@
   --danger: #ae233e;
   --shadow: 0 4px 22px #2520550b;
   --radius: 12px;
-  --time: 170ms;
   --gap: 16px;
 }
 :root[data-theme="dark"] {
@@ -72,9 +71,7 @@ button {
   border-radius: 9px;
   font-weight: 550;
   line-height: 1.4;
-  transition:
-    background var(--time),
-    color var(--time);
+  /* Switch theme foregrounds and surfaces together, including nested labels. */
 }
 button:has(> svg:only-child) {
   padding: 8px;

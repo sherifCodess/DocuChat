@@ -20,6 +20,23 @@ async function shot(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: report + "/" + name + ".png" });
 }
+async function submitForReview(page: Page, question: string) {
+  const input = page.getByRole("textbox", { name: "Message", exact: true });
+  await input.fill(question);
+  await expect(button(page, "Send message")).toBeEnabled();
+  const posted = page.waitForResponse(
+    (r) => r.url().endsWith("/messages") && r.request().method() === "POST",
+  );
+  await input.press("Enter");
+  const response = await posted;
+  expect(response.status()).toBe(201);
+  const { assistantMessage } = (await response.json()).data;
+  expect(assistantMessage.metadata.reviewStatus).toBe("PENDING");
+  expect(assistantMessage.metadata.citations).toEqual([]);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Awaiting human review" }),
+  ).toBeVisible();
+}
 async function scan(page: Page, view: string) {
   const { violations } = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
@@ -133,6 +150,11 @@ test("synthetic research, private review and account separation", async ({
   await expect(page.getByText("Source 1", { exact: true })).toBeVisible();
   await shot(page, "grounded");
   await click(page, "Dark mode");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(button(page, "Light mode")).toHaveCSS(
+    "color",
+    await page.locator("body").evaluate((el) => getComputedStyle(el).color),
+  );
   await scan(page, "dark");
   await shot(page, "desktop-dark");
   for (const width of [1280, 1024, 768, 375, 320]) {
@@ -162,9 +184,7 @@ test("synthetic research, private review and account separation", async ({
   await shot(page, "mobile-light");
   await scan(page, "mobile light");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await composer.fill("Is the count uncertain?");
-  await composer.press("Enter");
-  await expect(page.getByText(/Awaiting human review/)).toBeVisible();
+  await submitForReview(page, "Is the count uncertain?");
   await click(page, "Research");
   await page.getByLabel("Research question").fill("How many lanterns?");
   await click(page, "Run research");
@@ -311,9 +331,7 @@ test("dropped files, indexing recovery, review conflict, rejection and revocatio
   );
   await click(page, "Start document chat");
   const message = page.getByRole("textbox", { name: "Message", exact: true });
-  await message.fill("Is this uncertain evidence?");
-  await message.press("Enter");
-  await expect(page.getByText(/Awaiting human review/)).toBeVisible();
+  await submitForReview(page, "Is this uncertain evidence?");
   const reviewer = await context.newPage();
   await reviewer.goto("/");
   await signIn(reviewer, "review-" + id + "@example.invalid", password);

@@ -94,9 +94,11 @@ export default function Chat({
     bottom = useRef<HTMLDivElement>(null);
   const navigate = useNavigate(),
     guard = useSubmitGuard();
-  const key = thread ?? createdKey,
-    q = useThread(key),
-    send = useSend(setKey);
+  const key = thread ?? createdKey;
+  const send = useSend(setKey);
+  // A newly created thread is empty until the first message pair commits.
+  // Keep its ID for retries without racing that write with an empty read.
+  const q = useThread(thread ?? (send.isPending ? undefined : createdKey));
   const [visible, expand] = useState(40);
   const busy = send.isPending;
   const messages = q.data ?? [];
@@ -112,7 +114,7 @@ export default function Chat({
     <div className="chat">
       <div className="stream">
         <div className="reading">
-          {key && q.isPending && <Loading />}
+          {key && q.isPending && !busy && <Loading />}
           {key && !q.error && messages.length > visible && (
             <button onClick={() => expand((n) => n + 40)}>
               Show earlier messages ({messages.length - visible})

@@ -484,6 +484,29 @@ it("sends a question with one creation, without rebinding the subsequent write",
     { content: message.content },
   ]);
 });
+it("waits for the first write before reading a new thread and hides held content", async () => {
+  const held = {
+    ...answer,
+    content: "Private draft",
+    metadata: { reviewStatus: "PENDING" },
+  };
+  const write = Promise.withResolvers<Response>();
+  const reads = vi.fn(() => data([message, held]));
+  const { fetcher } = mount(<Chat {...chat} doc={doc} />, (url, opts) => {
+    if (url.endsWith("/conversations")) return data({ id: key });
+    return opts.method === "POST" ? write.promise : reads();
+  });
+  const field = screen.getByLabelText("Message");
+  change(field, message.content);
+  fireEvent.keyDown(field, { key: "Enter" });
+  await screen.findByText(doc.title, { selector: "span.context > span" });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(reads).not.toHaveBeenCalled();
+  write.resolve(data({ userMessage: message, assistantMessage: held }));
+  expect(await screen.findByText(/Awaiting human review/)).toBeTruthy();
+  expect(screen.queryByText(held.content)).toBeNull();
+  await waitFor(() => expect(reads).toHaveBeenCalledOnce());
+});
 it("shows the research outcome and source labels", async () => {
   mount(<Research />, () =>
     data({
