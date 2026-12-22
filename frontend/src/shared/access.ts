@@ -5,6 +5,7 @@ const grants = result(
   z.object({
     permissions: z.array(z.string().min(1)),
     reviewer: z.boolean(),
+    researchEnabled: z.boolean().default(true),
     aiAccess: z.enum(["offline", "restricted", "enabled"]),
   }),
 );

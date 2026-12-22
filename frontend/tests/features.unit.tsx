@@ -292,6 +292,18 @@ function workspace(url: string) {
   if (url.endsWith("/" + key)) return data(doc);
   return data([]);
 }
+it("hides both research actions while keeping the composer available", async () => {
+  media();
+  mount(<Workspace logout={vi.fn()} />, (url) =>
+    url.endsWith("/permissions")
+      ? data({ ...grant, researchEnabled: false })
+      : workspace(url),
+  );
+  const composer = await screen.findByLabelText("Message");
+  expect((composer as HTMLTextAreaElement).disabled).toBe(false);
+  expect(screen.queryAllByText("Research")).toHaveLength(0);
+  expect(screen.getByText("Summarize")).toBeTruthy();
+});
 it("uses effective grants without probing, restores a bound thread, and removes revoked access", async () => {
   media();
   let revoked = false;

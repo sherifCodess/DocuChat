@@ -103,6 +103,7 @@ export default function Workspace({ logout }: { logout: () => void }) {
   const history = allowed("conversations:read");
   const restricted = grants.data?.aiAccess === "restricted";
   const canSend = read && allowed("conversations:create") && !restricted;
+  const canResearch = canSend && grants.data?.researchEnabled === true;
   const canUpload = allowed("documents:create");
   const gate = (ok: boolean, child: ReactNode) => (
     <Gate check={grants}>
@@ -131,9 +132,15 @@ export default function Workspace({ logout }: { logout: () => void }) {
   }
   function start(d?: DocumentRef) {
     bind(d);
-    bump((i) => i + 1);
     setDrawer(undefined);
-    void navigate("/");
+    // Reset the composer once. A second, deferred navigation to the same
+    // route would remount it after the first keystrokes.
+    if (loc.pathname === "/") {
+      bump((i) => i + 1);
+      document.querySelector<HTMLElement>("#workspace")?.focus();
+    } else {
+      void navigate("/");
+    }
   }
   function go(to: string) {
     setDrawer(undefined);
@@ -167,7 +174,7 @@ export default function Workspace({ logout }: { logout: () => void }) {
         </button>
         {Object.entries(names).map(([path, label], i) =>
           (path === "/reviews" && !reviewer) ||
-          (path === "/research" && !canSend) ||
+          (path === "/research" && !canResearch) ||
           (path === "/memory" && !history) ||
           (path === "/admin" && !admin) ? null : (
             <button
@@ -254,6 +261,7 @@ export default function Workspace({ logout }: { logout: () => void }) {
   const props = {
     doc: read ? (thread ? contexts[thread]?.document : doc) : undefined,
     canSend,
+    canResearch,
     readDocuments: read,
     canUpload,
     restricted,
@@ -310,7 +318,10 @@ export default function Workspace({ logout }: { logout: () => void }) {
                   path="/chat/:id"
                   element={gate(!thread || history, <Thread {...props} />)}
                 />
-                <Route path="/research" element={gate(canSend, <Research />)} />
+                <Route
+                  path="/research"
+                  element={gate(canResearch, <Research />)}
+                />
                 <Route path="/memory" element={gate(history, <Memory />)} />
                 <Route path="/reviews" element={gate(reviewer, <Reviews />)} />
                 <Route path="/admin" element={gate(admin, <Admin />)} />

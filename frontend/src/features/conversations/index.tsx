@@ -18,6 +18,7 @@ const Answer = lazy(() => import("../../shared/markdown"));
 type Props = {
   thread?: string;
   canSend?: boolean;
+  canResearch?: boolean;
   readDocuments?: boolean;
   canUpload?: boolean;
   restricted?: boolean;
@@ -79,6 +80,7 @@ export default function Chat({
   thread,
   doc,
   canSend = true,
+  canResearch = true,
   readDocuments = true,
   canUpload = true,
   restricted = false,
@@ -154,10 +156,12 @@ export default function Chat({
                       <Lightbulb />
                       Explain concepts
                     </button>
-                    <button onClick={() => void navigate("/research")}>
-                      <ScanSearch />
-                      Research
-                    </button>
+                    {canResearch && (
+                      <button onClick={() => void navigate("/research")}>
+                        <ScanSearch />
+                        Research
+                      </button>
+                    )}
                   </div>
                 </>
               ) : (

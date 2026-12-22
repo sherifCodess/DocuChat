@@ -20,6 +20,12 @@ async function shot(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: report + "/" + name + ".png" });
 }
+async function startDocumentChat(page: Page, title: string) {
+  const locationKey = await page.evaluate(() => history.state?.key);
+  await click(page, "Start document chat");
+  await expect(page.getByTitle("Clear document")).toContainText(title);
+  return locationKey;
+}
 async function submitForReview(page: Page, question: string) {
   const input = page.getByRole("textbox", { name: "Message", exact: true });
   await input.fill(question);
@@ -138,11 +144,20 @@ test("synthetic research, private review and account separation", async ({
   ).toBeVisible({ timeout: 30000 });
   console.log("upload to observed ready ms", Date.now() - start);
   await expect(button(page, "Delete document")).toHaveCount(0);
-  await click(page, "Start document chat");
+  const locationKey = await startDocumentChat(page, "Prism.txt");
   const composer = page.getByRole("textbox", { name: "Message", exact: true });
   await composer.fill("How many lanterns are stored at Prism Station?");
   await composer.press("Shift+Enter");
+  await expect(composer).toHaveValue(
+    "How many lanterns are stored at Prism Station?\n",
+  );
+  expect(await page.evaluate(() => history.state?.key)).toBe(locationKey);
+  await expect(button(page, "Send message")).toBeEnabled();
+  const posted = page.waitForResponse(
+    (r) => r.url().endsWith("/messages") && r.request().method() === "POST",
+  );
   await composer.press("Enter");
+  expect((await posted).status()).toBe(201);
   await expect(
     page.getByText("17 turquoise lanterns", { exact: true }),
   ).toBeVisible();
@@ -329,7 +344,7 @@ test("dropped files, indexing recovery, review conflict, rejection and revocatio
     "# Synthetic guide\n\nPrism station stores lanterns.",
     "Indexed",
   );
-  await click(page, "Start document chat");
+  await startDocumentChat(page, "research.md");
   const message = page.getByRole("textbox", { name: "Message", exact: true });
   await submitForReview(page, "Is this uncertain evidence?");
   const reviewer = await context.newPage();
@@ -396,21 +411,22 @@ test("expired access rotates once, then restricted UI denies direct navigation",
     process.env.REVIEW_FIXTURE + "T1",
   );
   await expect(button(page, "Role management")).toBeVisible();
+  // Change only the AI entitlement on the successful permissions retry.
+  // A visibility event during that in-flight request can be coalesced.
+  await page.route("**/auth/permissions", async (route) => {
+    if (!refreshes) return route.continue();
+    const original = await route.fetch();
+    expect(original.status()).toBe(200);
+    const payload = await original.json();
+    payload.data.aiAccess = "restricted";
+    await route.fulfill({ response: original, json: payload });
+  });
   // Real server TTL is 90 seconds. The permissions query refreshes every minute.
   await expect
     .poll(() => refreshes, { timeout: 145000, intervals: [1000] })
     .toBe(1);
   expect(expired).toBe(1);
   await expect(button(page, "Role management")).toBeVisible();
-  await page.route("**/auth/permissions", async (route) => {
-    const original = await route.fetch();
-    const payload = await original.json();
-    payload.data.aiAccess = "restricted";
-    await route.fulfill({ response: original, json: payload });
-  });
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
   await expect(page.getByText(/Live AI is limited/)).toBeVisible();
   await expect(page.getByLabel("Message", { exact: true })).toBeDisabled();
   await expect(button(page, "Research")).toHaveCount(0);

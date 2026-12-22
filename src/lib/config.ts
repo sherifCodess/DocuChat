@@ -29,6 +29,7 @@ const envSchema = z.object({
     .enum(["development", "production", "test"]),
   PORT: z.coerce.number().default(3000),
   DEPLOYMENT_PROFILE: z.enum(["continuous", "portfolio"]).default("continuous"),
+  RESEARCH_ENABLED: z.enum(["true","false"]).default("true").transform(value => value === "true"),
 
   BACKEND_URL: z.string().url().refine(value => {
     try { return /^https?:/.test(value) && new URL(value).origin === value; }

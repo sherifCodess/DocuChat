@@ -8,6 +8,7 @@ import { authorizeReviewer } from "../services/review.service";
 import { prisma } from "../lib/prisma";
 import { AppError } from "../lib/errors";
 import { aiAccess } from "../ai/access";
+import { config } from "../lib/config";
 import { apiLimiter, authLimiter, refreshLimiter, logoutLimiter } from "../middleware/rateLimit";
 import {
   registerSchema,
@@ -40,7 +41,8 @@ router.get("/permissions",authenticate,apiLimiter,async(req,res)=>{
     if(!(error instanceof AppError) || error.code!=="FORBIDDEN") throw error;
     reviewer=false;
   }
-  res.json({success:true,data:{permissions,reviewer,aiAccess:aiAccess(id)}});
+  res.json({success:true,data:{permissions,reviewer,aiAccess:aiAccess(id),
+    ...(!config.RESEARCH_ENABLED && {researchEnabled:false})}});
 });
 
 /**
