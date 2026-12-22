@@ -1,27 +1,36 @@
+import { requestContext } from "../lib/requestContext";
 import { Queue } from "bullmq";
-import { redisConnection } from "./connection";
+import { queuePrefix } from "../lib/namespace";
+import { producerConnection } from "./connection";
+import { appEvents } from "../lib/events";
 
 export const documentQueue = new Queue("document-processing", {
-  connection: redisConnection,
+  connection: producerConnection,
+  prefix: queuePrefix,
   defaultJobOptions: {
     attempts: 3,
     backoff: {
       type: "exponential",
       delay: 2000,
     },
-    removeOnComplete: { count: 200 }, // set to large number to remove all completed
-    removeOnFail: { count: 500 }, // Set to 0 or delete config to not remove failed jobs.
+    removeOnComplete: { count: 200 },
+    removeOnFail: { count: 500 },
   },
 });
 
 export async function queueDocumentForProcessing(
   documentId: string,
   userId: string,
+  revision = 1,
 ) {
   const job = await documentQueue.add("process-document", {
     documentId,
-    userId,
+    userId, revision,
+    correlationId: requestContext.getStore(),
     queuedAt: Date.now(),
+  }, { jobId: revision === 1 ? documentId : documentId + "-r" + revision }).catch(error => {
+    appEvents.emit("queue:recheck");
+    throw error;
   });
   return job.id;
 }

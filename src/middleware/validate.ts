@@ -1,8 +1,16 @@
 import { Request, Response, NextFunction } from "express";
-import { z, ZodError } from "zod";
+import { cleanText } from "./sanitize";
+import { z } from "zod";
 
 export function validate(schema: z.ZodType<any>) {
   return (req: Request, res: Response, next: NextFunction) => {
+    // Parameters are populated after global middleware. Reject, never
+    // rewrite, a resource identifier or role into a different valid value.
+    if (Object.values(req.params).some(value => typeof value === "string" && cleanText(value) !== value)) {
+      return res.status(400).json({ success: false, error: {
+        code: "VALIDATION_ERROR", message: "Request validation failed",
+      } });
+    }
     const result = schema.safeParse({
       body: req.body,
       query: req.query,

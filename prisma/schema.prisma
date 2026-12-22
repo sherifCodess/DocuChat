@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
 }
 
 model User {
@@ -19,6 +19,7 @@ model User {
   updatedAt    DateTime  @updatedAt
   refreshTokens RefreshToken[]
   documents    Document[]
+  memories Memory[]
   conversations Conversation[]
   usageLogs UsageLog[]
   roles UserRole[]
@@ -53,6 +54,16 @@ model Document {
   chunkCount Int @default(0)
   error String?
   chunks Chunk[]
+  source DocumentSource?
+  sourceFormat String @default("text")
+  sourceHash String?
+  revision Int @default(1)
+  indexedProfile String?
+  synthetic Boolean @default(false)
+  resumeAt DateTime?
+  pendingProfile String?
+  pageCount Int?
+  @@index([status, updatedAt])
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   conversations Conversation[]
@@ -64,6 +75,10 @@ model Document {
 }
 
 model Conversation {
+  summary String?
+  summaryTokens Int @default(0)
+  messageCount Int @default(0)
+  summarizedThrough Int @default(0)
   id         String   @id @default(cuid())
   userId     String
   documentId String?
@@ -93,6 +108,8 @@ model Conversation {
 }
 
 model Message {
+  review ReviewQueue?
+  humanReviewed Boolean @default(false)
   id             String   @id @default(cuid())
   conversationId String
   documentId     String?
@@ -101,6 +118,7 @@ model Message {
   promptTokens Int @default(0)
   completionTokens Int @default(0)
   costUsd Float @default(0)
+  metadata Json?
   createdAt      DateTime @default(now())
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -161,6 +179,12 @@ model Chunk {
   index      Int
   content    String
   tokenCount Int
+  revision Int @default(1)
+  startChar Int?
+  endChar Int?
+  page Int?
+  embedding Unsupported("vector(1536)")?
+  @@unique([documentId, revision, index])
   createdAt  DateTime @default(now())
 
   document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
@@ -177,4 +201,111 @@ model WebhookEvent {
   payload     String // Raw payload for debugging
 
   @@index([provider, eventType])
+}
+
+// Private staging only. Deleted atomically on terminal processing or deletion.
+model DocumentSource {
+  documentId String @id
+  bytes Bytes
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+}
+
+model PromptTemplate {
+  id String @id @default(uuid())
+  taskType String
+  version String
+  name String
+  content String
+  isActive Boolean @default(false)
+  metadata Json?
+  createdAt DateTime @default(now())
+  @@unique([taskType, version])
+  @@index([taskType, isActive])
+}
+
+model AIAuditLog {
+  id String @id @default(uuid())
+  userId String
+  correlationId String
+  taskType String
+  model String
+  promptVersion String
+  inputTokens Int
+  outputTokens Int
+  costUsd Float
+  latencyMs Int
+  fallbackUsed Boolean
+  inputSummary String
+  outputSummary String
+  createdAt DateTime @default(now())
+  @@index([userId, createdAt])
+  @@index([taskType, createdAt])
+  @@index([model, createdAt])
+}
+
+model AITrace {
+  id String @id @default(uuid())
+  userId String
+  correlationId String
+  taskType String
+  details Json
+  createdAt DateTime @default(now())
+  @@index([userId, correlationId])
+}
+
+enum ReviewStatus {
+  PENDING
+  IN_REVIEW
+  APPROVED
+  REJECTED
+  ESCALATED
+}
+
+enum ReviewPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+model ReviewQueue {
+  id String @id @default(cuid())
+  messageId String @unique
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  ownerId String
+  question String
+  generatedAnswer String
+  sources Json
+  confidence Float
+  status ReviewStatus @default(PENDING)
+  priority ReviewPriority
+  reviewedBy String?
+  editedAnswer String?
+  reviewerNotes String?
+  reviewedAt DateTime?
+  escalatedAt DateTime?
+  breachedAt DateTime?
+  slaDeadline DateTime
+  createdAt DateTime @default(now())
+  @@index([status, priority, createdAt])
+  @@index([slaDeadline])
+}
+
+model Memory {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type String
+  content String
+  source String?
+  profile String
+  embedding Unsupported("vector(1536)")?
+  importance Float
+  accessCount Int @default(0)
+  lastAccessedAt DateTime @default(now())
+  expiresAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([userId, profile])
+  @@index([expiresAt])
 }

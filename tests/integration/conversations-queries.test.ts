@@ -5,7 +5,7 @@ import { prisma } from "../../src/lib/prisma";
 import { resetDatabase, waitForLog } from "../helpers/setup";
 import { createAndLogin, bearer } from "../helpers/auth";
 
-const PLACEHOLDER = "AI response placeholder (Week 4)";
+const NO_EVIDENCE = "I couldn't find information about that in your documents.";
 let owner: string;
 let ownerId: string;
 let other: string;
@@ -46,10 +46,11 @@ describe("conversation list", () => {
     expect(res.status).toBe(200);
     expect(res.body.data.map((c: any) => c.title)).toEqual(["A", "B"]);
     expect(Object.keys(res.body.data[0]).sort()).toEqual(
-      ["id", "lastMessage", "messageCount", "title", "updatedAt"],
+      ["documentId", "documentTitle", "id", "lastMessage", "messageCount", "title", "updatedAt"],
     );
+    expect(res.body.data[0]).toMatchObject({documentId:null,documentTitle:null});
     expect(res.body.data[0].messageCount).toBe(2);
-    expect(res.body.data[0].lastMessage).toMatchObject({ role: "assistant", content: PLACEHOLDER });
+    expect(res.body.data[0].lastMessage).toMatchObject({ role: "assistant", content: NO_EVIDENCE });
     expect(res.body.data[1].messageCount).toBe(0);
     expect(res.body.data[1].lastMessage).toBeNull();
     expect(res.body.meta).toEqual({ page: 1, limit: 20, total: 2 });
@@ -83,7 +84,7 @@ describe("sendMessage: one transaction", () => {
     expect(res.body.data.userMessage).toMatchObject({ role: "user", content: "What is this?" });
     expect(res.body.data.assistantMessage).toMatchObject({
       role: "assistant",
-      content: PLACEHOLDER,
+      content: NO_EVIDENCE,
       promptTokens: 0,
       completionTokens: 0,
       costUsd: 0,

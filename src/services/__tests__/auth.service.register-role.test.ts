@@ -4,6 +4,7 @@ import { prisma } from "../../lib/prisma";
 
 vi.mock("../../lib/prisma", () => ({
   prisma: {
+    $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(prisma),
     user: { findUnique: vi.fn(), create: vi.fn() },
     role: { findFirst: vi.fn() },
     userRole: { create: vi.fn() },
@@ -38,14 +39,13 @@ describe("auth.service.register: default role", () => {
     });
   });
 
-  it("still registers the user when no default role exists", async () => {
+  it("rejects registration without creating a user when the default role is absent", async () => {
     (prisma.user.findUnique as any).mockResolvedValue(null);
     (prisma.user.create as any).mockResolvedValue(newUser);
     (prisma.role.findFirst as any).mockResolvedValue(null);
 
-    const result = await authService.register({ email: "a@example.com", password: "SecurePass1" });
-
-    expect(result).toHaveProperty("id", "user-1");
+    await expect(authService.register({ email: "a@example.com", password: "SecurePass1" })).rejects.toMatchObject({ statusCode: 503, code: "RBAC_UNAVAILABLE" });
+    expect(prisma.user.create).not.toHaveBeenCalled();
     expect(prisma.userRole.create).not.toHaveBeenCalled();
   });
 });

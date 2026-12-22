@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import { requestContext } from "../lib/requestContext";
 import { randomUUID } from "crypto";
 import { logger } from "../lib/logger";
 
@@ -35,8 +36,6 @@ export function requestLogger(req: Request, res: Response, next: NextFunction) {
     correlationId,
     method: req.method,
     path: req.path,
-    ip: req.ip,
-    userAgent: req.headers["user-agent"],
   });
 
   // Log the response when it finishes
@@ -61,5 +60,5 @@ export function requestLogger(req: Request, res: Response, next: NextFunction) {
     }
   });
 
-  next();
+  requestContext.run(correlationId, next);
 }

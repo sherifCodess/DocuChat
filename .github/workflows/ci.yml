@@ -6,38 +6,69 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: docuchat-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: docuchat_test
+          POSTGRES_USER: docuchat_test
+          POSTGRES_PASSWORD: test_${{ github.run_id }}_${{ github.run_attempt }}
+        ports:
+          - 127.0.0.1:15432:5432
+        options: >-
+          --health-cmd "pg_isready -U docuchat_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
       redis:
         image: redis:7-alpine
         ports:
-          - 6379:6379
+          - 127.0.0.1:16379:6379
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: file:./test.db
-      JWT_ACCESS_SECRET: ci-access-secret-at-least-thirty-two-characters
-      JWT_REFRESH_SECRET: ci-refresh-secret-at-least-thirty-two-characters
+      REDIS_HOST: "127.0.0.1"
+      REDIS_PORT: "16379"
+      DATABASE_URL: postgresql://docuchat_test:test_${{ github.run_id }}_${{ github.run_attempt }}@127.0.0.1:15432/docuchat_test
       NODE_ENV: test
-      OPENAI_API_KEY: ci-placeholder-key
-      EXAMPLE_WEBHOOK_SECRET: ci-webhook-secret-for-tests-only
+      GEMINI_FREE_TIER_ONLY: 'false'
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure only this job's disposable Redis
+        env:
+          SERVICE: ${{ job.services.redis.id }}
+        run: |
+          docker exec "$SERVICE" redis-cli -e CONFIG SET appendfsync always maxmemory-policy noeviction appendonly yes
+          docker exec "$SERVICE" redis-cli INFO persistence | grep '^aof_enabled:1'
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          npm ci --ignore-scripts
+          npm rebuild better-sqlite3@12.11.1 esbuild @prisma/engines
+          npm --prefix frontend ci --ignore-scripts
+
+      - name: Verify runtime bindings
+        run: npm run check:runtime
 
       - name: Generate Prisma Client
         run: npx prisma generate
@@ -45,12 +76,55 @@ jobs:
       - name: Run migrations
         run: npx prisma migrate deploy
 
+      - name: TypeScript validation
+        run: npm run typecheck
+
+      - name: Production build
+        run: npm run build
+
       - name: Run tests
         run: npm run test:coverage
 
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-report
-          path: coverage/
+      - name: Smoke test compiled server
+        run: npm run test:smoke
+
+      - name: Frontend quality and production compilation
+        working-directory: frontend
+        env:
+          VITE_API_ORIGIN: http://127.0.0.1:3000
+        run: |
+          npm run lint
+          npx --no-install prettier --check src tests scripts *.ts *.js *.json index.html
+          npm test
+          NODE_ENV=production npm run build
+
+      - name: Isolated browser journeys with simulated inference
+        working-directory: frontend
+        env:
+          DOCUCHAT_E2E: isolated
+          VITE_API_ORIGIN: http://127.0.0.1:3000
+        run: npm run e2e
+
+      - name: Audit locked dependencies
+        run: |
+          result=0
+          for dir in . frontend; do
+            npm --prefix "$dir" audit || result=1
+            npm --prefix "$dir" audit --omit=dev || result=1
+          done
+          exit "$result"
+
+      - name: Report coverage without artifact storage
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const fields = ["statements", "branches", "functions", "lines"];
+          const rows = ["| Suite | Statements | Branches | Functions | Lines |", "| --- | --- | --- | --- | --- |"];
+          for (const [suite, root] of [["Backend", "."], ["Frontend", "./frontend"]]) {
+            const { total } = JSON.parse(fs.readFileSync(root + "/coverage/coverage-summary.json", "utf8"));
+            const metrics = fields.map(key => total[key].pct);
+            if (!metrics.every(n => Number.isFinite(n) && n >= 0 && n <= 100)) throw Error("Invalid coverage");
+            rows.push("| " + suite + " | " + metrics.map(n => n + "%").join(" | ") + " |");
+          }
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, rows.join("\n") + "\n");
+          NODE

@@ -1,6 +1,8 @@
 import { Queue } from "bullmq";
-import { redisConnection } from "./connection";
+import { queuePrefix } from "../lib/namespace";
+import { producerConnection } from "./connection";
 
 export const deadLetterQueue = new Queue("dead-letter", {
-  connection: redisConnection,
+  connection: producerConnection,
+  prefix: queuePrefix,
 });

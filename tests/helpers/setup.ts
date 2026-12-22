@@ -1,3 +1,4 @@
+import { assertTestDatabase } from "./isolation";
 import { prisma } from "../../src/lib/prisma";
 import { seedRBAC } from "../../prisma/rbac-seed";
 
@@ -12,8 +13,11 @@ export async function ensureRbac() {
 }
 
 export async function resetDatabase() {
+  assertTestDatabase();
   await ensureRbac();
   // Delete in an order that respects foreign key constraints
+  await prisma.aIAuditLog.deleteMany();
+  await prisma.aITrace.deleteMany();
   await prisma.webhookEvent.deleteMany();
   await prisma.message.deleteMany();
   await prisma.usageLog.deleteMany();

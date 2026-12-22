@@ -73,8 +73,7 @@ appEvents.on(AUTH_EVENTS.USER_LOGGED_IN, async (data) => {
 appEvents.on(AUTH_EVENTS.LOGIN_FAILED, async (data) => {
   try {
     logger.warn("Failed login attempt", {
-      email: data.email,
-      deviceInfo: data.deviceInfo,
+      reason: data.reason,
     });
     // In Week 3 we'll add rate limiting based on failed attempts
   } catch (error) {

@@ -5,6 +5,7 @@ import { requirePermission } from "../middleware/authorize";
 import { validate } from "../middleware/validate";
 import { etag } from "../middleware/etag";
 import { privateNoCache } from "../middleware/cacheControl";
+import { apiLimiter, chatLimiter } from "../middleware/rateLimit";
 import {
   createConversationSchema,
   listConversationsSchema,
@@ -14,7 +15,7 @@ import {
 
 const router = Router();
 
-router.use(authenticate, privateNoCache);
+router.use(authenticate, apiLimiter, privateNoCache);
 
 /**
  * @swagger
@@ -167,7 +168,7 @@ router.get(
  * /conversations/{id}/messages:
  *   post:
  *     summary: Send a message
- *     description: Requires the conversations:create permission. Stores your message and a placeholder assistant reply in one transaction (the real AI reply arrives in Week 4).
+ *     description: Requires conversations:create and documents:read. Returns the stored messages with evidence citations and availability metadata.
  *     tags: [Conversations]
  *     security:
  *       - bearerAuth: []
@@ -206,7 +207,8 @@ router.get(
  */
 router.post(
   "/:id/messages",
-  requirePermission("conversations:create"),
+  chatLimiter,
+  requirePermission("conversations:create", "documents:read"),
   validate(sendMessageSchema),
   async (req, res, next) => {
     try {

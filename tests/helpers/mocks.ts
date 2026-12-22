@@ -11,6 +11,7 @@ vi.mock("../../src/queues/document.queue", () => ({
     name: "document-processing",
     add: vi.fn(),
     getJobs: vi.fn().mockResolvedValue([]),
+    getJob: vi.fn().mockResolvedValue(undefined),
   },
   queueDocumentForProcessing: vi.fn().mockResolvedValue("test-job-id"),
 }));
@@ -41,6 +42,12 @@ vi.mock("../../src/cache/connection", () => ({
     set: vi.fn().mockResolvedValue("OK"),
     del: vi.fn().mockResolvedValue(1),
     scan: vi.fn().mockResolvedValue(["0", []]),
-    eval: vi.fn().mockResolvedValue(1),
+    eval: vi.fn().mockImplementation(async (script: string) => {
+      if (script.includes("WITHSCORES")) return [1, 60000];
+      if (script.includes("INCR")) return [1, 900];
+      return 1;
+    }),
+    ping: vi.fn().mockResolvedValue("PONG"),
+    multi: () => ({ incrbyfloat: () => ({ expireat: () => ({ exec: async () => [] }) }) }),
   },
 }));

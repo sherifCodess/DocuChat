@@ -4,7 +4,10 @@ export function scrubSensitiveData(data: any): any {
 
   const patterns = [
     /Bearer [A-Za-z0-9\-._~+\/]+=*/g, // JWT tokens
-    /sk-[A-Za-z0-9]{20,}/g, // OpenAI keys
+    /\b(?:postgres(?:ql)?|mysql|rediss?|mongodb(?:\+srv)?):\/\/[^\s]+/gi,
+    /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,
+    /sk-[A-Za-z0-9_-]{20,}/g, // OpenAI keys
+    /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret)["']?\s*[:=]\s*["']?[^"'\s,}]+/gi,
     /password["']?\s*[:=]\s*["']?[^"'\s,}]+/gi, // password in any format
   ];
 

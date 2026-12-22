@@ -62,9 +62,10 @@ describe("requestLogger", () => {
       correlationId: req.correlationId,
       method: "GET",
       path: "/api/v1/documents",
-      ip: "1.2.3.4",
-      userAgent: "vitest",
     });
+    const incoming = JSON.stringify(spies.http.mock.calls);
+    expect(incoming).not.toContain("1.2.3.4");
+    expect(incoming).not.toContain("vitest");
   });
 
   it("logs a completed request at info level with status, duration and user", () => {

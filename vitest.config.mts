@@ -1,15 +1,17 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
+  envDir: false,
   test: {
     globals: true,
     environment: "node",
     setupFiles: ["./tests/helpers/env.ts", "./tests/helpers/mocks.ts"],
-    // Integration tests share one SQLite file, so test files must not run in parallel.
+    exclude: [...configDefaults.exclude, "**/.runtime/**"],
+    // Integration tests share one disposable database.
     fileParallelism: false,
     coverage: {
       provider: "v8",
-      reporter: ["text", "html"],
+      reporter: ["text", "html", "json-summary"],
       include: ["src/**/*.ts"],
       exclude: ["src/**/*.test.ts", "src/config/**"],
     },

@@ -40,6 +40,28 @@ describe("document upload", () => {
     expect(queueDocumentForProcessing).toHaveBeenCalledWith(res.body.data.document.id, ownerId);
   });
 
+  it("reports an unconfirmed enqueue and retains a recoverable pending record", async () => {
+    vi.mocked(queueDocumentForProcessing).mockRejectedValueOnce(new Error("offline"));
+    const res = await upload(owner, { title: "Pending", content: "text" });
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe("QUEUE_UNAVAILABLE");
+    expect(await prisma.document.findUnique({ where: { id: res.body.error.details.documentId } }))
+      .toMatchObject({ status: "pending", userId: ownerId });
+  });
+
+  it("reuses an upload after a lost enqueue reply and rejects a changed payload", async () => {
+    const send = (content: string) => request(app).post("/api/v1/documents")
+      .set(bearer(owner)).set("Idempotency-Key", "upload-001").send({ title: "Retry", content });
+    vi.mocked(queueDocumentForProcessing).mockRejectedValueOnce(new Error("offline"));
+    const first = await send("one").expect(503);
+    const replay = await send("one").expect(202);
+    expect(replay.body.data.document.id).toBe(first.body.error.details.documentId);
+    await request(app).get("/api/v1/documents/" + replay.body.data.document.id).set(bearer(owner)).expect(200);
+    await send("two").expect(409);
+    expect(await prisma.document.count({ where: { userId: ownerId } })).toBe(1);
+    expect(queueDocumentForProcessing).toHaveBeenCalledOnce();
+  });
+
   it("queues nothing for invalid input or a missing permission", async () => {
     expect((await upload(owner, {})).status).toBe(400);
     expect((await upload(viewer, { title: "x", content: "y" })).status).toBe(403);

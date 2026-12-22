@@ -40,7 +40,7 @@ describe("conversation.service.sendMessage", () => {
 
     expect(result).toEqual({
       userMessage: { id: "m1", role: "user" },
-      assistantMessage: { id: "m2", role: "assistant" },
+      assistantMessage: { id: "m2", role: "assistant", citations: [] },
     });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(tx.message.create).toHaveBeenCalledTimes(2);
@@ -59,7 +59,7 @@ describe("conversation.service.sendMessage", () => {
     expect(cacheRedis.scan).toHaveBeenCalledWith(
       "0",
       "MATCH",
-      "docuchat:conversations:u1:*",
+      `docuchat:test:${process.env.TEST_NAMESPACE}:conversations:u1:*`,
       "COUNT",
       100,
     );

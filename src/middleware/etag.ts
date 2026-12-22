@@ -5,6 +5,7 @@ export function etag(_req: Request, res: Response, next: NextFunction): void {
   const originalJson = res.json.bind(res);
 
   res.json = ((body: unknown) => {
+    if (res.statusCode !== 200 || !["GET", "HEAD"].includes(res.req.method)) return originalJson(body);
     const serialized = JSON.stringify(body);
     const digest = createHash("sha1").update(serialized).digest("base64");
     const tag = `"${digest}"`;

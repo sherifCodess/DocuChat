@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { AppError } from "../lib/errors";
+import { RateLimitStoreUnavailableError } from "./slidingWindowStore";
 import { logger } from "../lib/logger";
 
 // Client errors raised by the body parser (not by our code).
@@ -26,8 +27,24 @@ export function errorHandler(
   res: Response,
   next: NextFunction,
 ) {
+  if (err instanceof RateLimitStoreUnavailableError) {
+    logger.error("error:rate_limit_store_unavailable", {
+      error: err.message,
+      correlationId: req.correlationId,
+    });
+    res.setHeader("Retry-After", "1");
+    return res.status(503).json({
+      success: false,
+      error: {
+        code: "RATE_LIMITING_UNAVAILABLE",
+        message: "Request protection is temporarily unavailable. Please retry shortly.",
+      },
+    });
+  }
+
   // Operational error: we created this intentionally. Expected, so warn level.
   if (err instanceof AppError && err.isOperational) {
+    if (err.code==="AI_QUOTA") res.set("Retry-After", String(err.details.retryAfter));
     logger.warn("error:operational", {
       code: err.code,
       detail: err.message,
@@ -56,8 +73,8 @@ export function errorHandler(
     });
   }
 
-  // Programming error: this is a bug. Full stack goes to the logs, never to the client.
-  logger.error("error:unhandled", { error: err.message, stack: err.stack });
+  // Parser and database exceptions may contain private inputs. Log only classification.
+  logger.error("error:unhandled", { errorType: err.name, correlationId: req.correlationId });
   return res.status(500).json({
     success: false,
     error: { code: "INTERNAL_ERROR", message: "An unexpected error occurred" },

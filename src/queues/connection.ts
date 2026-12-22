@@ -1,8 +1,11 @@
-import IORedis from "ioredis";
+import { connectRedis } from "../lib/redis";
 import { config } from "../lib/config";
 
-export const redisConnection = new IORedis({
-  host: config.REDIS_HOST,
-  port: config.REDIS_PORT,
-  maxRetriesPerRequest: null, // Required by BullMQ
-});
+// A Redis queue marker wakes a blocked worker immediately when a job arrives.
+// Lock renewal and retry budgets remain unchanged.
+export const workerTiming = config.DEPLOYMENT_PROFILE === "portfolio"
+  ? { drainDelay: 120, stalledInterval: 60_000 }
+  : {};
+
+export const producerConnection = connectRedis("producer");
+export const redisConnection = connectRedis("worker");

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import swaggerJsdoc from "swagger-jsdoc";
 
 const options: swaggerJsdoc.Options = {
@@ -20,7 +21,7 @@ const options: swaggerJsdoc.Options = {
     },
     security: [{ bearerAuth: [] }],
   },
-  apis: ["./src/routes/*.ts"],
+  apis: [join(__dirname, "../routes", __filename.endsWith(".ts") ? "*.ts" : "*.js").replace(/\\/g, "/")],
 };
 
 export const swaggerSpec = swaggerJsdoc(options);

@@ -15,8 +15,9 @@ beforeAll(async () => {
 
   // A second copy of the app, started as if NODE_ENV were production
   vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("BACKEND_URL", "https://api.example.test");
   vi.resetModules();
-  productionApp = (await import("../../src/app")).default;
+  productionApp = (await import("../../src/app.js")).default;
 });
 
 afterAll(() => {
@@ -29,6 +30,12 @@ describe("Bull Board access", () => {
     expect(res.status).toBe(200);
   });
 
+  it("accepts the configured API origin and rejects a spoofed Host", async () => {
+    await request(productionApp).post("/api/v1/documents").set("Origin", "https://api.example.test").expect(401);
+    await request(productionApp).post("/api/v1/documents")
+      .set("Host", "other.example.test").set("Origin", "https://other.example.test").expect(403);
+  });
+
   it("requires a token in production", async () => {
     const res = await request(productionApp).get("/admin/queues");
     expect(res.status).toBe(401);
@@ -37,6 +44,12 @@ describe("Bull Board access", () => {
   it("requires the roles:manage permission in production", async () => {
     const res = await request(productionApp).get("/admin/queues").set(bearer(member));
     expect(res.status).toBe(403);
+  });
+
+  it("protects production metrics with the administrative permission", async () => {
+    await request(productionApp).get("/metrics").expect(401);
+    await request(productionApp).get("/metrics").set(bearer(member)).expect(403);
+    await request(productionApp).get("/metrics").set(bearer(admin)).expect(200);
   });
 
   it("lets an admin in during production", async () => {

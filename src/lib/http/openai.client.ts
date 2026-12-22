@@ -57,7 +57,6 @@ openaiClient.interceptors.response.use(
         status: error.response.status,
         url: error.config?.url,
         durationMs: duration,
-        data: error.response.data,
       });
     } else if (error.request) {
       // No response received (timeout, network error)

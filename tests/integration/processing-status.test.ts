@@ -33,23 +33,31 @@ describe("GET /documents/:id/processing-status", () => {
     const id = await createDoc();
     const res = await status(owner, id);
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual({ status: "pending", error: null, progress: null });
+    expect(res.body.data).toEqual({ status: "pending", indexed: false, error: null, progress: null });
+  });
+
+  it("reports a scheduled retry only for quota-delayed pending work", async () => {
+    const resumeAt = new Date(Date.now() + 60000);
+    const id = await createDoc({ status: "pending", resumeAt });
+    const res = await status(owner, id);
+    expect(res.body.data).toEqual({ status: "pending", indexed: false, error: null,
+      progress: null, resumeAt: resumeAt.toISOString() });
+    expect((await status(other, id)).status).toBe(404);
   });
 
   it("reports the progress of this document's job and ignores other documents' jobs", async () => {
     const id = await createDoc({ status: "processing" });
-    (documentQueue.getJobs as any).mockResolvedValueOnce([
-      { data: { documentId: "someone-else" }, progress: 90 },
-      { data: { documentId: id }, progress: 40 },
-    ]);
+    (documentQueue.getJob as any).mockImplementationOnce(async (jobId: string) => ({
+      data: { documentId: jobId }, progress: jobId === id ? 40 : 90, getState: async () => "active",
+    }));
     const res = await status(owner, id);
-    expect(res.body.data).toEqual({ status: "processing", error: null, progress: 40 });
+    expect(res.body.data).toEqual({ status: "processing", indexed: false, error: null, progress: 40 });
   });
 
   it("reports why a document failed", async () => {
     const id = await createDoc({ status: "failed", error: "boom" });
     const res = await status(owner, id);
-    expect(res.body.data).toEqual({ status: "failed", error: "boom", progress: null });
+    expect(res.body.data).toEqual({ status: "failed", indexed: false, error: "Document processing failed", progress: null });
   });
 
   it("is owner only: another member and even an admin get a 404", async () => {

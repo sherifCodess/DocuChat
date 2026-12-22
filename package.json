@@ -2,23 +2,32 @@
   "name": "docu_chat",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "dist/server.js",
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "start": "tsx src/server.ts",
+    "start": "node dist/server.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "build": "tsc -p tsconfig.build.json",
+    "test:smoke": "node tests/production-smoke.cjs",
+    "check:runtime": "node scripts/check-runtime.cjs"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "devDependencies": {
+    "@types/busboy": "^1.5.5",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.3",
+    "@types/node": "^24.0.0",
     "@types/opossum": "^8.1.9",
+    "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
     "@types/swagger-jsdoc": "^6.0.4",
     "@types/swagger-ui-express": "^4.1.8",
@@ -29,10 +38,22 @@
     "typescript": "^7.0.2",
     "vitest": "^5.0.4"
   },
+  "overrides": {
+    "semver@7.8.5": "7.8.6",
+    "@prisma/config": {
+      "effect": "3.22.6"
+    },
+    "swagger-jsdoc": {
+      "glob": "15.0.9"
+    }
+  },
   "dependencies": {
     "@bull-board/api": "^9.10.5",
     "@bull-board/express": "^9.10.5",
+    "@google/genai": "^3.12.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@prisma/adapter-better-sqlite3": "^7.10.0",
+    "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
     "@types/bcryptjs": "^2.4.6",
     "@types/jsonwebtoken": "^9.0.10",
@@ -40,16 +61,22 @@
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^13.0.3",
     "bullmq": "^6.3.18",
+    "busboy": "^1.6.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.4",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.5",
     "helmet": "^8.3.0",
     "ioredis": "^6.0.0",
     "jsonwebtoken": "^9.0.3",
     "opossum": "^10.0.0",
+    "pdfjs-dist": "^6.5.438",
+    "pg": "^8.23.1",
+    "prom-client": "^15.1.3",
     "swagger-jsdoc": "^6.3.0",
     "swagger-ui-express": "^5.0.1",
     "winston": "^3.19.0",
+    "xss": "^1.0.15",
     "zod": "^4.6.5"
   }
 }

@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmitOnError": true, "removeComments": false, "allowJs": true },
+  "include": ["src/**/*.ts", "src/lib/pdf-worker.cjs"],
+  "exclude": ["src/**/__tests__/**", "src/**/*.test.ts"]
+}

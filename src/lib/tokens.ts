@@ -1,8 +1,15 @@
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 
-const ACCESS_SECRET = process.env.JWT_ACCESS_SECRET!;
-const REFRESH_SECRET = process.env.JWT_REFRESH_SECRET!;
+import { config } from "./config";
+const ACCESS_SECRET = config.JWT_ACCESS_SECRET;
+const REFRESH_SECRET = config.JWT_REFRESH_SECRET;
+function seconds(value: string) {
+  const unit = value.slice(-1) as "s" | "m" | "h" | "d";
+  return Number(value.slice(0, -1)) * { s: 1, m: 60, h: 3600, d: 86400 }[unit];
+}
+const accessSeconds = seconds(config.JWT_EXPIRES_IN);
+export const refreshSeconds = seconds(config.REFRESH_TOKEN_EXPIRES_IN);
 
 // These should never be the same value.
 // If they were, a refresh token could be used as an access token.
@@ -17,7 +24,7 @@ export function generateAccessToken(user: { id: string; tier: string }) {
   return jwt.sign(
     { sub: user.id, role: user.tier, type: "access" },
     ACCESS_SECRET,
-    { expiresIn: "15m" },
+    { expiresIn: accessSeconds },
   );
 }
 
@@ -27,7 +34,7 @@ export function generateRefreshToken(user: { id: string; tier: string }) {
   return jwt.sign(
     { sub: user.id, role: user.tier, type: "refresh" },
     REFRESH_SECRET,
-    { expiresIn: "7d", jwtid: crypto.randomUUID() },
+    { expiresIn: refreshSeconds, jwtid: crypto.randomUUID() },
   );
 }
 

@@ -28,9 +28,9 @@ describe("cache helpers", () => {
     await expect(cacheGet("doc:d1")).resolves.toEqual({ id: "d1" });
     await cacheSet("doc:d1", { id: "d1" }, CACHE_TTL.DOCUMENT_METADATA);
 
-    expect(redis.get).toHaveBeenCalledWith("docuchat:doc:d1");
+    expect(redis.get).toHaveBeenCalledWith(`docuchat:test:${process.env.TEST_NAMESPACE}:doc:d1`);
     expect(redis.set).toHaveBeenCalledWith(
-      "docuchat:doc:d1",
+      `docuchat:test:${process.env.TEST_NAMESPACE}:doc:d1`,
       JSON.stringify({ id: "d1" }),
       "EX",
       600,
@@ -54,13 +54,13 @@ describe("cache helpers", () => {
 
   it("deletes a namespaced key", async () => {
     await cacheDel("doc:d1");
-    expect(redis.del).toHaveBeenCalledWith("docuchat:doc:d1");
+    expect(redis.del).toHaveBeenCalledWith(`docuchat:test:${process.env.TEST_NAMESPACE}:doc:d1`);
   });
 
   it("uses SCAN rather than KEYS for pattern invalidation", async () => {
     redis.scan.mockResolvedValueOnce([
       "0",
-      ["docuchat:conversations:u1:1:20", "docuchat:conversations:u1:2:20"],
+      [`docuchat:test:${process.env.TEST_NAMESPACE}:conversations:u1:1:20`, `docuchat:test:${process.env.TEST_NAMESPACE}:conversations:u1:2:20`],
     ]);
 
     await cacheDelPattern("conversations:u1:*");
@@ -68,20 +68,20 @@ describe("cache helpers", () => {
     expect(redis.scan).toHaveBeenCalledWith(
       "0",
       "MATCH",
-      "docuchat:conversations:u1:*",
+      `docuchat:test:${process.env.TEST_NAMESPACE}:conversations:u1:*`,
       "COUNT",
       100,
     );
     expect(redis.del).toHaveBeenCalledWith(
-      "docuchat:conversations:u1:1:20",
-      "docuchat:conversations:u1:2:20",
+      `docuchat:test:${process.env.TEST_NAMESPACE}:conversations:u1:1:20`,
+      `docuchat:test:${process.env.TEST_NAMESPACE}:conversations:u1:2:20`,
     );
   });
 
   it("continues through multiple SCAN pages", async () => {
     redis.scan
-      .mockResolvedValueOnce(["17", ["docuchat:conversations:u1:1:20"]])
-      .mockResolvedValueOnce(["0", ["docuchat:conversations:u1:2:20"]]);
+      .mockResolvedValueOnce(["17", [`docuchat:test:${process.env.TEST_NAMESPACE}:conversations:u1:1:20`]])
+      .mockResolvedValueOnce(["0", [`docuchat:test:${process.env.TEST_NAMESPACE}:conversations:u1:2:20`]]);
 
     await cacheDelPattern("conversations:u1:*");
 
@@ -110,7 +110,7 @@ describe("cache helpers", () => {
     expect(loader).toHaveBeenCalledOnce();
     expect(redis.set).toHaveBeenNthCalledWith(
       1,
-      "docuchat:lock:item",
+      `docuchat:test:${process.env.TEST_NAMESPACE}:lock:item`,
       expect.any(String),
       "PX",
       5000,
@@ -118,7 +118,7 @@ describe("cache helpers", () => {
     );
     expect(redis.set).toHaveBeenNthCalledWith(
       2,
-      "docuchat:item",
+      `docuchat:test:${process.env.TEST_NAMESPACE}:item`,
       JSON.stringify({ value: 42 }),
       "EX",
       60,

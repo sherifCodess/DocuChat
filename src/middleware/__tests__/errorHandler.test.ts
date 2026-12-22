@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { errorHandler } from "../errorHandler";
 import { NotFoundError, ValidationError } from "../../lib/errors";
+import { RateLimitStoreUnavailableError } from "../rateLimit";
 
 // Silence and observe logging without loading config
 vi.mock("../../lib/logger", () => ({
@@ -11,6 +12,7 @@ function call(err: any) {
   const res: any = {};
   res.status = vi.fn().mockReturnValue(res);
   res.json = vi.fn().mockReturnValue(res);
+  res.setHeader = vi.fn().mockReturnValue(res);
   errorHandler(err, {} as any, res, vi.fn());
   return res;
 }
@@ -41,6 +43,17 @@ describe("errorHandler", () => {
       message: "An unexpected error occurred",
     });
     expect(JSON.stringify(body)).not.toContain("secret");
+  });
+
+
+  it("returns 503 when the rate-limit store is unavailable", () => {
+    const res = call(new RateLimitStoreUnavailableError(new Error("Redis down")));
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.setHeader).toHaveBeenCalledWith("Retry-After", "1");
+    expect(res.json.mock.calls[0][0].error).toEqual({
+      code: "RATE_LIMITING_UNAVAILABLE",
+      message: "Request protection is temporarily unavailable. Please retry shortly.",
+    });
   });
 
   it("maps body parser errors to 400 and 413", () => {

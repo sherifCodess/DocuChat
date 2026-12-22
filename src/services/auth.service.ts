@@ -2,12 +2,13 @@
 import { prisma } from "../lib/prisma";
 import { hashPassword, verifyPassword } from "../lib/password";
 import {
+  refreshSeconds,
   generateAccessToken,
   generateRefreshToken,
   verifyRefreshToken,
 } from "../lib/tokens";
 import crypto from "crypto";
-import { ConflictError, UnauthorizedError } from "../lib/errors";
+import { AppError, ConflictError, UnauthorizedError } from "../lib/errors";
 import { appEvents } from "../lib/events";
 import { AUTH_EVENTS } from "../events/auth.events";
 
@@ -28,27 +29,20 @@ export async function register(data: {
 
   const passwordHash = await hashPassword(data.password);
 
-  const user = await prisma.user.create({
-    data: {
-      name: data.name?.trim(),
-      email: data.email.toLowerCase().trim(),
-      passwordHash,
-    },
-  });
-
-  // Find the default role and assign it to the new user
-  const defaultRole = await prisma.role.findFirst({
-    where: { isDefault: true },
-  });
-
-  if (defaultRole) {
-    await prisma.userRole.create({
-      data: {
-        userId: user.id,
-        roleId: defaultRole.id,
-      },
+  const user = await prisma.$transaction(async tx => {
+    const defaultRole = await tx.role.findFirst({ where: { isDefault: true } });
+    if (!defaultRole) {
+      throw new AppError("Registration temporarily unavailable", 503, "RBAC_UNAVAILABLE");
+    }
+    const created = await tx.user.create({
+      data: { name: data.name?.trim(), email: data.email.toLowerCase().trim(), passwordHash },
     });
-  }
+    await tx.userRole.create({ data: { userId: created.id, roleId: defaultRole.id } });
+    return created;
+  }).catch(error => {
+    if (error?.code === "P2002") throw new ConflictError("Email already registered");
+    throw error;
+  });
 
   // Emit and move on. Don't wait for listeners.
   appEvents.emit(AUTH_EVENTS.USER_REGISTERED, {
@@ -66,6 +60,7 @@ export async function login(data: {
   email: string;
   password: string;
   deviceInfo?: string;
+  ip?: string;
 }) {
   const user = await prisma.user.findUnique({
     where: { email: data.email.toLowerCase().trim() },
@@ -73,11 +68,12 @@ export async function login(data: {
 
   // Same error for "user not found" and "wrong password"
   // This prevents user enumeration attacks
-  if (!user || !user.isActive) {
+  if (!user || !user.isActive || user.deletedAt) {
     // Emit the failure event before throwing
     appEvents.emit(AUTH_EVENTS.LOGIN_FAILED, {
       email: data.email,
       deviceInfo: data.deviceInfo,
+      ip: data.ip,
       reason: "user_not_found",
     });
     throw new UnauthorizedError("Invalid credentials");
@@ -88,6 +84,7 @@ export async function login(data: {
     appEvents.emit(AUTH_EVENTS.LOGIN_FAILED, {
       email: data.email,
       deviceInfo: data.deviceInfo,
+      ip: data.ip,
       reason: "wrong_password",
     });
     throw new UnauthorizedError("Invalid credentials");
@@ -108,7 +105,7 @@ export async function login(data: {
     data: {
       userId: user.id,
       token: tokenHash,
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      expiresAt: new Date(Date.now() + refreshSeconds * 1000),
     },
   });
 
@@ -146,41 +143,25 @@ export async function refresh(rawRefreshToken: string) {
     .update(rawRefreshToken)
     .digest("hex");
 
-  const stored = await prisma.refreshToken.findUnique({
-    where: { token: tokenHash },
+  return prisma.$transaction(async tx => {
+    const consumed = await tx.refreshToken.deleteMany({
+      where: { token: tokenHash, userId: payload.sub, expiresAt: { gt: new Date() } },
+    });
+    if (consumed.count !== 1) throw new UnauthorizedError("Refresh token expired or revoked");
+    const user = await tx.user.findUnique({ where: { id: payload.sub } });
+    if (!user || !user.isActive || user.deletedAt) {
+      throw new UnauthorizedError("User not found or inactive");
+    }
+    const refreshToken = generateRefreshToken(user);
+    await tx.refreshToken.create({
+      data: {
+        userId: user.id,
+        token: crypto.createHash("sha256").update(refreshToken).digest("hex"),
+        expiresAt: new Date(Date.now() + refreshSeconds * 1000),
+      },
+    });
+    return { accessToken: generateAccessToken(user), refreshToken };
   });
-
-  if (!stored || stored.expiresAt < new Date()) {
-    throw new UnauthorizedError("Refresh token expired or revoked");
-  }
-
-  // Get the user
-  const user = await prisma.user.findUnique({
-    where: { id: payload.sub },
-  });
-  if (!user || !user.isActive) {
-    throw new UnauthorizedError("User not found or inactive");
-  }
-
-  // Rotate: delete the old token, create a new one
-  await prisma.refreshToken.delete({ where: { token: tokenHash } });
-
-  const newAccessToken = generateAccessToken(user);
-  const newRefreshToken = generateRefreshToken(user);
-  const newHash = crypto
-    .createHash("sha256")
-    .update(newRefreshToken)
-    .digest("hex");
-
-  await prisma.refreshToken.create({
-    data: {
-      userId: user.id,
-      token: newHash,
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-    },
-  });
-
-  return { accessToken: newAccessToken, refreshToken: newRefreshToken };
 }
 
 // ── Logout ────────────────────────────────────────────────

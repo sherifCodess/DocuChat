@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
+import { cacheOperations } from "../lib/metrics";
 import { cacheRedis } from "./connection";
 
-const PREFIX = "docuchat:";
+import { keyPrefix as PREFIX } from "../lib/namespace";
 
 function keyOf(key: string): string {
   return `${PREFIX}${key}`;
@@ -10,8 +11,11 @@ function keyOf(key: string): string {
 export async function cacheGet<T>(key: string): Promise<T | null> {
   try {
     const value = await cacheRedis.get(keyOf(key));
-    return value === null ? null : (JSON.parse(value) as T);
+    const parsed = value === null ? null : (JSON.parse(value) as T);
+    cacheOperations.inc({ operation: "get", result: parsed === null ? "miss" : "hit" });
+    return parsed;
   } catch {
+    cacheOperations.inc({ operation: "get", result: "error" });
     return null;
   }
 }
@@ -27,7 +31,9 @@ export async function cacheSet<T>(
 
   try {
     await cacheRedis.set(keyOf(key), JSON.stringify(value), "EX", ttlSeconds);
+    cacheOperations.inc({ operation: "set", result: "success" });
   } catch {
+    cacheOperations.inc({ operation: "set", result: "error" });
     // Ordinary cache writes must not interrupt database-backed operations.
   }
 }

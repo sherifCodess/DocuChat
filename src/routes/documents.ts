@@ -1,10 +1,13 @@
 import { Router } from "express";
+import { parseUpload, uploadCapacity } from "../middleware/upload";
 import * as documentService from "../services/document.service";
 import { authenticate } from "../middleware/auth";
 import { requirePermission } from "../middleware/authorize";
 import { validate } from "../middleware/validate";
 import { etag } from "../middleware/etag";
 import { privateNoCache } from "../middleware/cacheControl";
+import { apiLimiter, uploadLimiter } from "../middleware/rateLimit";
+import { trackSuspiciousActivity } from "../middleware/suspiciousActivity";
 import {
   createDocumentSchema,
   listDocumentsSchema,
@@ -13,7 +16,38 @@ import {
 
 const router = Router();
 
-router.use(authenticate, privateNoCache);
+router.use(authenticate, apiLimiter, privateNoCache);
+
+/**
+ * @swagger
+ * /documents/upload:
+ *   post:
+ *     summary: Upload a PDF, TXT or Markdown document for asynchronous extraction
+ *     parameters:
+ *       - in: header
+ *         name: Idempotency-Key
+ *         schema: { type: string, maxLength: 128 }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [file]
+ *             properties:
+ *               file: { type: string, format: binary }
+ *     responses:
+ *       202: { description: Accepted for processing }
+ *       409: { description: Idempotency conflict }
+ *       413: { description: File too large }
+ *       415: { description: Unsupported format }
+ */
+router.post("/upload", uploadLimiter, requirePermission("documents:create"), uploadCapacity, async (req, res) => {
+  const file = await parseUpload(req);
+  const result = await documentService.createDocument(req.user!.id,
+    { title: file.filename, content: "" }, req.get("Idempotency-Key"), file, req.get("X-DocuChat-Demo")==="synthetic");
+  res.status(202).json({ success: true, data: result });
+});
 
 /**
  * @swagger
@@ -127,11 +161,12 @@ router.get(
  */
 router.post(
   "/",
+  uploadLimiter,
   requirePermission("documents:create"),
   validate(createDocumentSchema),
   async (req, res, next) => {
     try {
-      const result = await documentService.createDocument(req.user!.id, req.body);
+      const result = await documentService.createDocument(req.user!.id, req.body, req.get("Idempotency-Key"), undefined, req.get("X-DocuChat-Demo")==="synthetic");
       // 202 Accepted: the document exists but is not ready yet
       res.status(202).json({ success: true, data: result });
     } catch (error) {
@@ -171,6 +206,7 @@ router.get(
   "/:id",
   requirePermission("documents:read"),
   validate(documentParamsSchema),
+  trackSuspiciousActivity,
   etag,
   async (req, res, next) => {
     try {

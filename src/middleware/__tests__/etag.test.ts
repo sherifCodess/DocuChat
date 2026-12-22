@@ -4,7 +4,8 @@ import { etag } from "../etag";
 
 function createResponse(ifNoneMatch?: string) {
   const res: any = {
-    req: { headers: { "if-none-match": ifNoneMatch } },
+    statusCode: 200,
+    req: { method: "GET", headers: { "if-none-match": ifNoneMatch } },
     setHeader: vi.fn(),
     status: vi.fn(function (this: any) {
       return this;
@@ -28,6 +29,17 @@ function tagFor(body: unknown) {
 
 describe("etag middleware", () => {
   const body = { success: true, data: { id: "d1" } };
+
+  it.each([400, 401, 403, 404, 429, 500, 503])("preserves a %i response with wildcard", status => {
+    const res = createResponse("*");
+    res.statusCode = status;
+    const send = res.json;
+    etag({} as any, res, vi.fn());
+    res.json({ success: false });
+    expect(send).toHaveBeenCalledWith({ success: false });
+    expect(res.status).not.toHaveBeenCalled();
+    expect(res.setHeader).not.toHaveBeenCalled();
+  });
 
   it("sets an ETag and sends JSON when no validator matches", () => {
     const res = createResponse();

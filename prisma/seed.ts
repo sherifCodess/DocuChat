@@ -1,3 +1,4 @@
+import { logger } from "../src/lib/logger";
 import { prisma } from "../src/lib/prisma";
 import { hashPassword } from "../src/lib/password";
 import { registerSchema } from "../src/validators/auth.validator";
@@ -39,18 +40,18 @@ async function seedAdmin() {
     create: { userId: user.id, roleId: adminRole.id },
   });
 
-  console.log(`Admin user ready: ${user.email}`);
+  logger.info("Admin user ready", { userId: user.id });
 }
 
 async function main() {
   await seedRBAC();
-  console.log("RBAC seeded: 3 roles, 9 permissions");
+  logger.info("RBAC seeded: 3 roles, 9 permissions");
   await seedAdmin();
 }
 
 main()
   .catch((error) => {
-    console.error(error);
+    logger.error("RBAC seeding failed", { error: error instanceof Error ? error.name : "unknown" });
     process.exitCode = 1;
   })
   .finally(async () => {

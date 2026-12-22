@@ -6,11 +6,12 @@ import { ConflictError, UnauthorizedError } from "../../lib/errors";
 // Mock the entire Prisma client
 vi.mock("../../lib/prisma", () => ({
   prisma: {
+    $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(prisma),
     user: {
       findUnique: vi.fn(),
       create: vi.fn(),
     },
-    role: { findFirst: vi.fn() },
+    role: { findFirst: vi.fn().mockResolvedValue({ id: "role-member" }) },
     userRole: { create: vi.fn() },
     refreshToken: {
       create: vi.fn(),

@@ -1,7 +1,18 @@
+import { randomUUID } from "node:crypto";
+import { requestContext } from "../lib/requestContext";
+import { appEvents } from "../lib/events";
+import { config } from "../lib/config";
+import { buildContext } from "./memory.service";
+import { computePriority } from "./review.service";
+import { live, routes } from "../ai/routes";
+import { answerQuestion, refusal } from "./rag.service";
 import { prisma } from "../lib/prisma";
 import { AppError, NotFoundError } from "../lib/errors";
 import { cacheDelPattern, cacheGetOrSet } from "../cache/cache";
 import { CACHE_TTL } from "../cache/ttl";
+
+import { getUserPermissions } from "./user.service";
+import { requireDemo } from "../ai/access";
 
 const DEFAULT_TITLE = "New conversation";
 
@@ -16,7 +27,7 @@ export async function listConversations(
   const { page, limit } = options;
   const cacheKey = `conversations:${userId}:${page}:${limit}`;
 
-  return cacheGetOrSet(cacheKey, CACHE_TTL.CONVERSATION_LIST, async () => {
+  const pageData = await cacheGetOrSet(cacheKey, CACHE_TTL.CONVERSATION_LIST, async () => {
     // The list and the count run in parallel. The latest message comes in the same query: no N+1.
     const [conversations, total] = await Promise.all([
     prisma.conversation.findMany({
@@ -46,6 +57,7 @@ export async function listConversations(
     return {
       data: conversations.map((conv) => ({
         id: conv.id,
+        documentId: conv.documentId,
         title: conv.title,
         messageCount: conv._count.messages,
         lastMessage: conv.messages[0] || null,
@@ -58,6 +70,15 @@ export async function listConversations(
       },
     };
   });
+  // Resolve current access outside the list cache, including after deletion or revocation.
+  const ids=pageData.data.flatMap(row=>row.documentId?[row.documentId]:[]);
+  const docs=ids.length && (await getUserPermissions(userId)).has("documents:read")
+    ? await prisma.document.findMany({where:{id:{in:ids},userId,deletedAt:null},select:{id:true,title:true}}) : [];
+  const titles=new Map(docs.map(d=>[d.id,d.title]));
+  return {...pageData,data:pageData.data.map(row=>{
+    const documentId=row.documentId && titles.has(row.documentId)?row.documentId:null;
+    return {...row,documentId,documentTitle:documentId?titles.get(documentId):null};
+  })};
 }
 
 export async function createConversation(
@@ -105,67 +126,70 @@ export async function sendMessage(
   conversationId: string,
   data: { content: string; documentId?: string },
 ) {
-  const result = await prisma.$transaction(async (tx) => {
-    // 1. Verify the conversation belongs to this user
-    const conversation = await tx.conversation.findFirst({
+  const scope = { userId, correlationId: requestContext.getStore() ?? randomUUID() };
+  let documentId = data.documentId;
+  let rag: Awaited<ReturnType<typeof answerQuestion>> = {
+    answer: refusal, citations: [], confidence: 0, usage: { input: 0, output: 0 }, costUsd: 0, model: null,
+  };
+  const enabled = !!routes.embedding?.length && !!routes.chat?.length;
+  if (enabled) {
+    requireDemo(userId);
+    const context = await prisma.conversation.findFirst({
       where: { id: conversationId, userId },
+      select: { documentId: true },
+    });
+    if (!context) throw new NotFoundError("Conversation not found");
+    if (context.documentId && documentId && documentId !== context.documentId) throw documentNotFound();
+    documentId ??= context.documentId ?? undefined;
+    if (documentId && !await prisma.document.findFirst({
+      where: { id: documentId, userId, deletedAt: null, status: "ready", ...(live?{synthetic:true}:{}), indexedProfile: routes.embedding![0].profile },
       select: { id: true },
+    })) throw documentNotFound();
+    const history = await buildContext(scope,conversationId,data.content,documentId);
+    rag = await answerQuestion(scope, data.content, history, documentId);
+  }
+
+  const result = await prisma.$transaction(async tx => {
+    const conversation = await tx.conversation.findFirst({
+      where: { id: conversationId, userId }, select: { id: true, documentId: true },
     });
-    if (!conversation) {
-      throw new NotFoundError("Conversation not found");
+    if (!conversation) throw new NotFoundError("Conversation not found");
+    if (conversation.documentId && documentId && conversation.documentId !== documentId) throw documentNotFound();
+    documentId ??= conversation.documentId ?? undefined;
+    const ids = new Set(rag.citations.map(c => c.documentId));
+    if (documentId) ids.add(documentId);
+    for (const id of [...ids].sort()) {
+      const [doc] = await tx.$queryRaw<{ revision: number }[]>`
+        SELECT revision FROM "Document" WHERE id = ${id} AND "userId" = ${userId}
+        AND "deletedAt" IS NULL FOR SHARE`;
+      if (!doc || rag.citations.some(c => c.documentId === id && c.revision !== doc.revision)) throw documentNotFound();
     }
-
-    // 2. A referenced document must exist, belong to the user and not be soft-deleted
-    if (data.documentId) {
-      const doc = await tx.document.findFirst({
-        where: { id: data.documentId, userId, deletedAt: null },
-        select: { id: true },
-      });
-      if (!doc) throw documentNotFound();
-    }
-
-    // 3. Create the user's message
     const userMessage = await tx.message.create({
-      data: {
-        conversationId,
-        documentId: data.documentId,
-        role: "user",
-        content: data.content,
-      },
+      data: { conversationId, documentId, role: "user", content: data.content, ...(live ? {metadata:{synthetic:true}} : {}) },
     });
-
-    // 4. Touch the conversation's updatedAt
-    await tx.conversation.update({
-      where: { id: conversationId },
-      data: { updatedAt: new Date() },
-    });
-
-    // 5. In Week 4, this is where the RAG pipeline runs.
-    //    For now, we create a placeholder assistant message.
+    await tx.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date(), messageCount:{increment:2} } });
+    const { usage, costUsd, citations, confidence, model } = rag;
+    const held=citations.length>0 && confidence<config.HITL_CONFIDENCE_THRESHOLD;
+    const visible=held?[]:citations;
     const assistantMessage = await tx.message.create({
-      data: {
-        conversationId,
-        documentId: data.documentId,
-        role: "assistant",
-        content: "AI response placeholder (Week 4)",
-        promptTokens: 0,
-        completionTokens: 0,
-        costUsd: 0,
+      data: { conversationId, documentId, role: "assistant", content: held ? "Your answer is awaiting human review." : rag.answer,
+        promptTokens: usage.input, completionTokens: usage.output, costUsd,
+        metadata: { model, citations:visible, confidence, available: enabled, synthetic:live,
+          reviewStatus:held?"PENDING":null },
+        createdAt: new Date(Math.max(Date.now(), userMessage.createdAt?.getTime() + 1 || Date.now())),
       },
     });
-
-    // 6. Log usage
+    if(held) await tx.reviewQueue.create({data:{messageId:assistantMessage.id,ownerId:userId,question:data.content,
+      generatedAnswer:rag.answer,sources:citations,confidence,...computePriority(confidence)}});
     await tx.usageLog.create({
-      data: {
-        userId,
-        action: "chat",
-        tokens: 0, // Placeholder until Week 4
-        costUsd: 0,
-      },
+      data: { userId, action: "chat", tokens: usage.input + usage.output, costUsd },
     });
-
-    return { userMessage, assistantMessage };
+    if (enabled) await tx.aITrace.create({ data: { ...scope, taskType: "chat",
+      details: { messageId: assistantMessage.id, confidence, chunks: citations.map(c => c.chunkId) } } });
+    return { userMessage, assistantMessage: { ...assistantMessage, citations:visible } };
   });
+  if (enabled && routes.memory?.length) appEvents.emit("memory:extract",{scope,messageId:result.userMessage.id});
+  appEvents.emit("ai:chat-completed", { ...scope, conversationId, model: rag.model, ...rag.usage, costUsd: rag.costUsd });
 
   // Invalidate only after the transaction has committed successfully.
   await cacheDelPattern(`conversations:${userId}:*`);

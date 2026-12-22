@@ -2,6 +2,7 @@
 node_modules
 dist
 coverage
+.runtime/
 
 # Secrets and local databases
 .env
@@ -9,6 +10,16 @@ coverage
 !.env.example
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.dump
+*.pem
+*.key
+*.p12
 
 # Logs
 *.log
@@ -21,3 +32,72 @@ project-dump.txt
 verify-report*.txt
 state.txt
 current-files.txt
+
+# DocuChat local credentials and operator files
+*.env
+*.env.*
+!.env.example
+*.dpapi
+*.pfx
+*.jks
+*.crt
+*.cer
+.npmrc
+.aws/
+.ssh/
+.terraform/
+id_rsa
+id_ed25519
+
+# Local persistence, backups and private data
+*.rdb
+*.aof
+*.aof.*
+appendonlydir/
+*.sqlite3-*
+*.sqlite-journal
+*.db-*
+*.bak
+*.backup
+*.sql.gz
+*.sql
+!prisma/migrations/*/migration.sql
+!prisma/migrations-postgresql/*/migration.sql
+backups/
+private/
+uploads/
+screenshots/
+Screenshot*.png
+*.doc
+*.docx
+*.xls
+*.xlsx
+*.ppt
+*.pptx
+*.pdf
+*.har
+*.jsonl
+*.ndjson
+transcripts/
+.codex/
+.agents/
+.claude/
+logs/
+
+# Local tools and generated output
+/test-results/
+/playwright-report/
+/.vite/
+*.tsbuildinfo
+*.map
+.idea/
+.vscode/
+.history/
+*.tmp
+*.swp
+*.swo
+*~
+Thumbs.db
+desktop.ini
+tmp/
+temp/

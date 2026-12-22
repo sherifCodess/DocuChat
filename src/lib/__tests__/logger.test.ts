@@ -59,6 +59,16 @@ describe("logger", () => {
     expect(out).not.toContain("hunter2");
   });
 
+  it("redacts opaque structured credentials and connection URIs", () => {
+    const lines = capture();
+    logger.error("redis://user:private@localhost:6379", {
+      details: { accessToken: "private-access", refreshToken: "private-refresh", apiKey: "private-key" },
+      email: "private@example.invalid", content: "private text",
+    });
+    expect(lines.join("")).not.toContain("private");
+    expect(lines.join("")).toContain("[REDACTED]");
+  });
+
   it("supports the http level used by the request logger", () => {
     const lines = capture();
     logger.http("Request received", { method: "GET" });

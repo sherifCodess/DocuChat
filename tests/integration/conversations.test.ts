@@ -62,9 +62,9 @@ describe("conversations", () => {
     expect(res.body.data.map((m: any) => m.role)).toEqual(["user", "assistant", "user", "assistant"]);
     expect(res.body.data.map((m: any) => m.content)).toEqual([
       "First",
-      "AI response placeholder (Week 4)",
+      "I couldn't find information about that in your documents.",
       "Second",
-      "AI response placeholder (Week 4)",
+      "I couldn't find information about that in your documents.",
     ]);
     expect(res.body.data[0].role).toBe("user");
   });

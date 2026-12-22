@@ -1,5 +1,7 @@
+import { invalidatePermissions } from "../events/cache.events";
 import { Router } from "express";
 import { authenticate } from "../middleware/auth";
+import { apiLimiter } from "../middleware/rateLimit";
 import { requirePermission } from "../middleware/authorize";
 import { validate } from "../middleware/validate";
 import {
@@ -12,6 +14,7 @@ import { AppError, NotFoundError } from "../lib/errors";
 
 const router = Router();
 router.use(authenticate);
+router.use(apiLimiter);
 router.use(requirePermission("roles:manage"));
 
 /**
@@ -115,6 +118,7 @@ router.post(
       });
 
       // Audit event
+      await invalidatePermissions(userId);
       appEvents.emit("admin:role-assigned", {
         targetUserId: userId,
         roleName,
@@ -179,11 +183,11 @@ router.delete(
       if (!role) throw new NotFoundError("Role not found");
 
       if (role.name === "admin") {
-        // One statement, so two simultaneous revocations cannot both remove the last admin.
-        const removed = await prisma.$executeRaw`
-          DELETE FROM "UserRole"
-          WHERE "userId" = ${userId} AND "roleId" = ${role.id}
-            AND (SELECT COUNT(*) FROM "UserRole" WHERE "roleId" = ${role.id}) > 1`;
+        const removed = await prisma.$transaction(async tx => {
+          await tx.$queryRaw`SELECT id FROM "Role" WHERE id = ${role.id} FOR UPDATE`;
+          if (await tx.userRole.count({ where: { roleId: role.id } }) <= 1) return 0;
+          return (await tx.userRole.deleteMany({ where: { userId, roleId: role.id } })).count;
+        });
         if (removed === 0) {
           const holdsRole = await prisma.userRole.findUnique({
             where: { userId_roleId: { userId, roleId: role.id } },
@@ -202,6 +206,7 @@ router.delete(
         });
       }
 
+      await invalidatePermissions(userId);
       appEvents.emit("admin:role-revoked", {
         targetUserId: userId,
         roleName,

@@ -1,0 +1,93 @@
+name: DocuChat repository security
+"on": [pull_request, push, merge_group, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  security:
+    name: Secrets and repository hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check complete tracked tree
+        shell: bash
+        run: |
+          python3 -I - <<'PY'
+          import re, subprocess, sys
+          from pathlib import PurePosixPath
+          def reject(path):
+              p = path.casefold()
+              parts = PurePosixPath(p).parts
+              if path in {".env.example", "frontend/.env.example"}:
+                  return False
+              blocked = {
+                  "node_modules", ".runtime", "dist", "build", "coverage", "test-results",
+                  "playwright-report", ".vite", ".cache", ".idea", ".vscode", ".history",
+                  ".codex", ".agents", ".claude", ".aws", ".ssh", ".terraform", "uploads",
+                  "private", "screenshots", "transcripts", "logs", "backups", "tmp", "temp",
+                  "appendonlydir", ".ds_store", "thumbs.db", "desktop.ini", ".npmrc",
+                  "id_rsa", "id_ed25519", "project-dump.txt", "state.txt", "current-files.txt",
+              }
+              if any(x in blocked or x == ".env" or x.startswith(".env.") or x.endswith(".env") for x in parts):
+                  return True
+              if re.fullmatch(r"prisma/migrations(?:-postgresql)?/[^/]+/migration\.sql", p):
+                  return False
+              return bool(re.search(
+                  r"(?:\.(?:dpapi|pfx|pem|key|p12|jks|cer|crt|db|sqlite3?|sql|dump|rdb|aof(?:\.manifest)?"
+                  r"|log|har|pcap|jsonl|ndjson|backup|bak|tmp|swp|swo|map|tsbuildinfo|docx?|xlsx?|pptx?|pdf"
+                  r"|zip|tar|gz|tgz|7z)(?:-wal|-shm|-journal)?|~)$"
+                  r"|(?:^|/)(?:screenshot[^/]*\.(?:png|jpe?g|webp)|verify-report[^/]*\.txt)$", p))
+          records = subprocess.check_output(["git", "ls-files", "--stage", "-z"]).split(b"\0")
+          bad = 0
+          for record in records:
+              if not record:
+                  continue
+              meta, path = record.split(b"\t", 1)
+              mode, oid, stage = meta.split()
+              if stage != b"0" or mode not in (b"100644", b"100755") or reject(path.decode("utf-8")):
+                  bad += 1
+          if len(records) <= 1 or bad:
+              sys.exit(f"Review {bad} prohibited tree entries or an empty checkout locally.")
+          print(f"Reviewed {len(records)-1} tracked entries.")
+          PY
+      - name: Scan reachable history and checked-out files
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          scan_dir="$(mktemp -d "$RUNNER_TEMP/dc-security.XXXXXXXX")"
+          cd "$scan_dir"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 120 -o scanner.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          printf '%s  scanner.tar.gz\n' '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' | sha256sum -c -
+          tar -xzf scanner.tar.gz gitleaks
+          printf '[extend]\nuseDefault = true\n' > default.toml
+          : > empty.ignore
+          opts=(--config "$scan_dir/default.toml" --gitleaks-ignore-path "$scan_dir/empty.ignore"
+                --redact=100 --no-banner --no-color --ignore-gitleaks-allow
+                --max-decode-depth=5 --max-archive-depth=2 --exit-code=41)
+          cd "$GITHUB_WORKSPACE"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          result=0
+          for scope in git dir; do
+            args=()
+            if [[ "$scope" == git ]]; then
+              args+=('--log-opts=--all --full-history -m --no-ext-diff --no-textconv')
+            fi
+            if "$scan_dir/gitleaks" "$scope" "${opts[@]}" "${args[@]}" . >/dev/null 2>&1; then
+              echo "$scope scan passed"
+            else
+              code=$?
+              if [[ "$code" == 41 ]]; then
+                echo "::error::Gitleaks flagged $scope content. Review locally with full redaction."
+              else
+                echo "::error::Gitleaks $scope inspection incomplete."
+              fi
+              result=1
+            fi
+          done
+          exit "$result"
